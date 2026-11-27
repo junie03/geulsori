@@ -105,6 +105,8 @@ mark { background: var(--mark); color: var(--mark-text); border-radius: 5px; pad
 .numcard .label { color: rgba(255, 255, 255, .8); }
 .number { font-size: 28px; font-weight: 700; letter-spacing: .5px; font-variant-numeric: tabular-nums; }
 .numcard .icon-btn { background: rgba(255, 255, 255, .18); color: #fff; }
+.numcard .invite-btn { align-self: flex-start; margin-top: 10px; background: rgba(255, 255, 255, .2); color: #fff; }
+.invite-hint { margin: 10px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--brand-soft); color: var(--brand-text); font-weight: 600; }
 .dial { align-items: center; }
 #dialInput { border: 0; background: transparent; box-shadow: none; text-align: center; font-size: 30px; font-weight: 600; letter-spacing: 1px; padding: 4px 0; font-variant-numeric: tabular-nums; }
 #dialInput::placeholder { font-size: 18px; font-weight: 500; letter-spacing: 0; color: var(--sub); }
@@ -244,6 +246,7 @@ mark { background: var(--mark); color: var(--mark-text); border-radius: 5px; pad
     <div class="logo"><svg class="ic"><use href="#i-caption"/></svg></div>
     <h1>자막 통화</h1>
     <p>각자 편한 방식으로 말하고 듣는 통화예요.</p>
+    <p class="invite-hint hidden" id="inviteHint">통화 초대를 받았어요. 이름을 입력하고 시작하면 바로 연결돼요. 앱 설치는 필요 없어요.</p>
   </div>
   <div class="field">
     <label class="label" for="nameInput">이름</label>
@@ -281,6 +284,7 @@ mark { background: var(--mark); color: var(--mark-text); border-radius: 5px; pad
       <span class="number grow" id="myNumber">연결 중…</span>
       <button id="copyNumber" class="icon-btn" aria-label="번호 복사"><svg class="ic"><use href="#i-copy"/></svg></button>
     </div>
+    <button id="inviteBtn" class="btn sm invite-btn">🔗 초대 링크 보내기</button>
   </div>
   <div class="card dial">
     <input id="dialInput" inputmode="numeric" maxlength="13" placeholder="상대 번호 11자리" autocomplete="off">
@@ -498,6 +502,11 @@ function onMessage(m) {
     case "registered":
       state.number = m.number; store.set("number", m.number);
       $("myNumber").textContent = fmtNum(m.number);
+      if (invite && inviteReady && invite !== m.number) {
+        inviteReady = false;
+        history.replaceState(null, "", location.pathname);  // 새로고침해도 다시 걸지 않게
+        send({ type: "call", to: invite });
+      }
       break;
     case "error":
       toast(m.message); if ($("ring").classList.contains("on")) show("home");
@@ -520,13 +529,18 @@ function onMessage(m) {
 }
 
 // ---------- 설정 화면 ----------
-let pickedMode = state.profile?.mode || "caption";
+// ---------- 초대 링크: 앱이 없는 상대가 링크로 들어와 바로 통화 ----------
+const invite = (new URLSearchParams(location.search).get("call") || "").replace(/\D/g, "");
+let inviteReady = false;  // '시작하기'를 누른 뒤에만 건다(휴대폰이 소리 재생을 허용하도록)
+
+let pickedMode = state.profile?.mode || (invite ? "voice" : "caption");
 function renderModes() { document.querySelectorAll(".mode").forEach((b) => b.classList.toggle("sel", b.dataset.mode === pickedMode)); }
 document.querySelectorAll(".mode").forEach((b) => b.onclick = () => { pickedMode = b.dataset.mode; renderModes(); });
 $("setupDone").onclick = () => {
   const name = $("nameInput").value.trim();
   if (!name) return toast("이름을 입력해 주세요.");
   state.profile = { name, mode: pickedMode }; store.set("profile", state.profile);
+  if (invite) { inviteReady = true; unlockAudio(); }
   goHome();
   if (ws && ws.readyState === 1) ws.close(); else if (!ws) connect();
 };
@@ -565,6 +579,16 @@ $("prepClear").onclick = () => { state.prep = null; store.del("prep"); $("purpos
 $("copyNumber").onclick = async () => {
   if (!state.number) return;
   try { await navigator.clipboard.writeText(fmtNum(state.number)); toast("내 번호를 복사했어요."); } catch { toast("복사하지 못했어요."); }
+};
+$("inviteBtn").onclick = async () => {
+  if (!state.number) return toast("번호를 받는 중이에요. 잠시 후 다시 눌러 주세요.");
+  const url = `${location.origin}/?call=${state.number}`;
+  const text = `${state.profile.name}님이 자막 통화로 연결을 요청했어요. 링크를 누르면 앱 설치 없이 바로 통화할 수 있어요.`;
+  try {
+    if (navigator.share) await navigator.share({ title: "자막 통화 초대", text, url });
+    else await navigator.clipboard.writeText(`${text}\n${url}`);
+    toast("상대가 링크를 열면 이 화면으로 전화가 와요. 앱을 켜 두세요.");
+  } catch (e) { if (e?.name !== "AbortError") toast("링크를 공유하지 못했어요."); }
 };
 
 // 번호 입력: 키패드와 직접 입력 모두 010-0000-0000 형태로 맞춘다
@@ -966,7 +990,12 @@ applyFont();
 if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => {};
 fetch("/api/config").then((r) => r.json()).then((c) => { state.ai = c.ai; state.phone = c.phone; if (state.profile && $("home").classList.contains("on")) goHome(); }).catch(() => {});
 renderModes();
-if (state.profile) { goHome(); connect(); } else show("setup");
+if (invite) {
+  // 초대 링크로 들어옴: 이름·통화 방식을 확인하고 '시작하기'를 누르면 바로 건다
+  $("inviteHint").classList.remove("hidden");
+  if (state.profile) $("nameInput").value = state.profile.name;
+  show("setup");
+} else if (state.profile) { goHome(); connect(); } else show("setup");
 </script>
 </body>
 </html>
