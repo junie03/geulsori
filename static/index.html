@@ -868,11 +868,11 @@ function onPeerFinal() {
 
 // ---------- 음성 인식(STT): 목소리 모드 ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, sttWanted = false, sttPaused = false;
+let rec = null, sttWanted = false, speaking = 0, resumeTimer;
 function startStt() {
   if (!SR) { addLine("sys", "이 브라우저는 음성 인식을 지원하지 않아요. 크롬을 사용해 주세요.", { record: false }); return; }
   sttWanted = true;
-  if (rec) return;
+  if (rec || speaking) return;  // 읽어 주는 중에는 켜지 않고, 다 읽으면 speak()가 다시 켠다
   rec = new SR();
   rec.lang = "ko-KR"; rec.continuous = true; rec.interimResults = true;
   rec.onresult = (e) => {
@@ -888,10 +888,10 @@ function startStt() {
     if (e.error === "not-allowed") { sttWanted = false; addLine("sys", "마이크 권한이 필요해요.", { record: false }); }
   };
   // 크롬은 잠시 조용하면 인식을 멈추므로 통화 중에는 다시 시작한다
-  rec.onend = () => { rec = null; if (sttWanted && !sttPaused) startStt(); };
+  rec.onend = () => { rec = null; if (sttWanted && !speaking) startStt(); };
   try { rec.start(); } catch {}
 }
-function stopStt() { sttWanted = false; if (rec) { try { rec.abort(); } catch {} rec = null; } }
+function stopStt() { sttWanted = false; speaking = 0; clearTimeout(resumeTimer); if (rec) { try { rec.abort(); } catch {} rec = null; } }
 
 // ---------- 음성 합성(TTS) ----------
 function koVoice() { return speechSynthesis.getVoices().find((v) => v.lang?.startsWith("ko")); }
@@ -899,11 +899,22 @@ function speak(text) {
   if (!window.speechSynthesis) return;
   const u = new SpeechSynthesisUtterance(text);
   u.lang = "ko-KR"; const v = koVoice(); if (v) u.voice = v;
-  // 읽는 동안 음성 인식을 멈춰 자기 소리가 자막에 섞이지 않게 한다
-  u.onstart = () => { if (sttWanted) { sttPaused = true; if (rec) { try { rec.abort(); } catch {} } } };
-  u.onend = u.onerror = () => {
-    if (sttPaused && !speechSynthesis.pending) { sttPaused = false; if (sttWanted) startStt(); }
+  // 읽기 전에 음성 인식부터 멈춘다. 안드로이드 크롬은 인식이 마이크를 잡고 있으면 읽기가 시작되지 않아
+  // 소리가 안 나고, 자기 소리가 자막에 섞이는 것도 막는다. 다 읽으면 인식을 다시 켠다.
+  speaking++;
+  clearTimeout(resumeTimer);
+  if (rec) { try { rec.abort(); } catch {} }
+  let finished = false;
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    speaking = Math.max(0, speaking - 1);
+    if (!speaking) resumeTimer = setTimeout(() => { if (sttWanted) startStt(); }, 300);
   };
+  u.onend = u.onerror = done;
+  // 끝 알림이 오지 않는 기기에서도 인식이 영영 꺼진 채로 남지 않게 한다
+  setTimeout(() => { if (!speechSynthesis.speaking) done(); }, Math.max(5000, text.length * 400));
+  speechSynthesis.resume();  // 크롬에서 음성 합성이 일시정지 상태로 멈춰 있는 경우 대비
   speechSynthesis.speak(u);
 }
 // 모바일 자동 재생 제한: 버튼을 누를 때 무음으로 한 번 재생해 둔다
