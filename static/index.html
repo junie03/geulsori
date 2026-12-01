@@ -183,6 +183,13 @@ mark { background: var(--mark); color: var(--mark-text); border-radius: 5px; pad
 .chips button:active { transform: scale(.96); }
 .chips button.ai { background: var(--brand-soft); color: var(--brand-text); font-weight: 600; }
 .chips button.ai::before { content: "✦ "; }
+/* 마우스로 쓰는 PC·노트북에서는 가로로 밀어 넘길 수 없으므로 여러 줄로 감싸고, 두 줄을 넘으면 세로로 스크롤 */
+@media (hover: hover) and (pointer: fine) {
+  .chips { flex-wrap: wrap; overflow-x: hidden; overflow-y: auto; max-height: 96px; margin: 0; padding: 0 4px 0 0; scrollbar-width: thin; }
+  .chips::-webkit-scrollbar { display: block; width: 6px; }
+  .chips::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+  .chips button { white-space: normal; text-align: left; }
+}
 .tabs { display: flex; gap: 4px; }
 .tabs button { padding: 5px 12px; font-size: 13px; font-weight: 600; color: var(--sub); border-radius: 999px; }
 .tabs button.sel { background: var(--text); color: var(--surface); }
